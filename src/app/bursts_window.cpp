@@ -38,10 +38,13 @@ void BurstsWindow::draw(Workspace& ws) {
 		return;
 	}
 
+	// Clicking a burst (or Previous / Next) selects it in the workspace, so every other window analyses
+	// just that burst, and moves the playhead to its start so the viewer scrolls there.
 	ImGui::Text("%zu burst(s)", bursts_.size());
 	if (bursts_.size() > 1) {
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Previous")) {
+			// The 1e-6 tolerance skips the burst the playhead is already on.
 			for (auto it = bursts_.rbegin(); it != bursts_.rend(); ++it) {
 				if (it->begin < ws.playback.position - 1e-6) {
 					ws.selection = TimeRange{ it->begin, it->end };

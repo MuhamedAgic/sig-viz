@@ -22,6 +22,8 @@
 
 #include <imgui.h>
 
+#include "ui.hpp"
+
 class FileBrowser {
 public:
 	enum class Mode { Open, Save };
@@ -74,7 +76,7 @@ public:
 			ImGui::TextDisabled("%s", hint_.c_str());
 		}
 		if (!error_.empty()) {
-			ImGui::TextColored({ 1.0f, 0.4f, 0.4f, 1.0f }, "%s", error_.c_str());
+			ImGui::TextColored(ui::bad, "%s", error_.c_str());
 		}
 
 		// --- listing -----------------------------------------------------------------------
@@ -130,7 +132,7 @@ public:
 			std::error_code ec;
 			if (std::filesystem::exists(directory_ / name_buf_.data(), ec)) {
 				ImGui::SameLine();
-				ImGui::TextColored({ 1.0f, 0.75f, 0.3f, 1.0f }, "will overwrite");
+				ImGui::TextColored(ui::warn, "will overwrite");
 			}
 		}
 

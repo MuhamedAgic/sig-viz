@@ -77,6 +77,9 @@ AudioWindow::Overview AudioWindow::analyse(const TrackPtr& track, std::stop_toke
 	return out;
 }
 
+// Two speeds of measurement: what depends on the playhead (the note, the momentary loudness, the
+// histogram) is measured every frame on a short piece, which is cheap. What needs the whole signal
+// (pitch over time, integrated loudness, clipping) is measured once per signal, in the background.
 void AudioWindow::draw(Workspace& ws) {
 	if (!open) {
 		return;
@@ -87,7 +90,7 @@ void AudioWindow::draw(Workspace& ws) {
 		return;
 	}
 
-	if (requested_ != ws.current) {
+	if (requested_ != ws.current) { // another signal: measure it as a whole
 		requested_ = ws.current;
 		overview_ = {};
 		job_.start([track = ws.current](std::stop_token stop) { return std::optional{ analyse(track, stop) }; });
@@ -130,11 +133,11 @@ void AudioWindow::draw_tuner(Workspace& ws) {
 			: 0;
 	const auto p = sig::analysis::pitch(signal, begin, begin + pitch_window);
 
+	// Below 80 % clarity the "pitch" is a guess (noise, chords), so no note is shown rather than a wrong one.
 	ImGui::SetWindowFontScale(2.0f);
 	if (p && p->clarity > 0.8) {
 		const auto   note = sig::analysis::nearest_note(p->hz);
-		const ImVec4 colour =
-			std::abs(note.cents) < 5.0 ? ImVec4{ 0.4f, 1.0f, 0.5f, 1.0f } : ImVec4{ 1.0f, 0.8f, 0.3f, 1.0f };
+		const ImVec4 colour = std::abs(note.cents) < 5.0 ? ui::good : ui::warn; // within 5 cents: in tune
 		ImGui::TextColored(colour, "%s  %+.0f cents", note.name.c_str(), note.cents);
 		ImGui::SetWindowFontScale(1.0f);
 		ImGui::Text("%s, clarity %.0f %%", sig::format_hz(p->hz).c_str(), p->clarity * 100.0);
@@ -246,10 +249,10 @@ void AudioWindow::draw_levels(const Workspace& ws) {
 		ImGui::Text("Peak: %.2f dBFS", 20.0 * std::log10(std::max(overview_.peak, 1e-12)));
 		ImGui::SameLine(0.0f, ui::em(2.0f));
 		if (overview_.clipped > 0) {
-			ImGui::TextColored({ 1.0f, 0.45f, 0.45f, 1.0f }, "%zu samples at full scale: clipped!", overview_.clipped);
+			ImGui::TextColored(ui::bad, "%zu samples at full scale: clipped!", overview_.clipped);
 		}
 		else {
-			ImGui::TextColored({ 0.5f, 0.9f, 0.5f, 1.0f }, "No clipping.");
+			ImGui::TextColored(ui::good, "No clipping.");
 		}
 		ui::help(tips::clipping);
 	}
@@ -263,6 +266,7 @@ void AudioWindow::draw_levels(const Workspace& ws) {
 		signal.channels[0].begin() + static_cast<std::ptrdiff_t>(last)
 	);
 
+	ui::analysed_range(ws, range);
 	ui::hint(
 		"How often each sample value occurs. Noise makes a bell curve, a sine piles up at its two extremes, "
 		"and clipping shows as spikes at the very edges."

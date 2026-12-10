@@ -79,8 +79,13 @@ struct Workspace {
 	Hover hover;      // last frame's: read this
 	Hover next_hover; // this frame's: windows write it while the mouse is over them
 
+	// A window asks for another one to be opened and brought to the front, by its title (e.g. the
+	// Guide's "Show me" opens the window it talks about). Windows don't own each other, so App does it.
+	const char* show_window = nullptr;
+
 	// Call at the end of every frame.
 	void end_frame() {
+		show_window = nullptr;
 		hover = std::exchange(next_hover, {});
 		if (audition && audition->source != current) {
 			audition.reset();

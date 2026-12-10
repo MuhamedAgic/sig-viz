@@ -87,12 +87,28 @@ endif()
 
 # ---- tests -----------------------------------------------------------------------------------------
 
-# Numeric checks of src/core (no UI). Build and run: cmake --build <dir> && ctest --test-dir <dir>
+# Unit tests (Catch2): everything in src/core, plus the parts of src/app that need no window (workspace,
+# library, session files). Downloaded on the first configure, like AFF3CT.
+#   cmake --build <dir> && ctest --test-dir <dir>         every test case, one ctest test each
+#   <dir>/sig-viz-tests "[io]"                            one tag; --list-tests shows them all
+FetchContent_Declare(Catch2
+	GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+	GIT_TAG        v3.16.1
+	GIT_SHALLOW    TRUE
+	SYSTEM)
+FetchContent_MakeAvailable(Catch2)
+
 enable_testing()
-add_executable(core-tests tests/core_tests.cpp src/core/coding.cpp)
-target_include_directories(core-tests PRIVATE src)
-target_link_libraries(core-tests PRIVATE pocketfft aff3ct-static-lib)
+file(GLOB TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp tests/*.hpp)
+add_executable(sig-viz-tests ${TEST_SOURCES} src/core/coding.cpp src/app/session.cpp)
+target_include_directories(sig-viz-tests PRIVATE src tests)
+target_link_libraries(sig-viz-tests PRIVATE Catch2::Catch2WithMain pocketfft aff3ct-static-lib)
 if(MSVC)
-	target_compile_options(core-tests PRIVATE /W4 /utf-8)
+	target_compile_options(sig-viz-tests PRIVATE /W4 /utf-8)
+else()
+	target_compile_options(sig-viz-tests PRIVATE -Wall -Wextra)
 endif()
-add_test(NAME core COMMAND core-tests)
+
+list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
+include(Catch)
+catch_discover_tests(sig-viz-tests)

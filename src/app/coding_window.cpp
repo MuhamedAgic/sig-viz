@@ -20,12 +20,10 @@ namespace coding = sig::coding;
 
 namespace {
 
-	constexpr ImU32  ok_color = IM_COL32(70, 75, 90, 255);
-	constexpr ImU32  wrong_color = IM_COL32(255, 80, 70, 255);
-	constexpr ImU32  erased_color = IM_COL32(250, 200, 60, 255);
-	constexpr ImU32  good_frame_color = IM_COL32(80, 200, 110, 255);
-	constexpr ImVec4 good_text{ 0.5f, 0.9f, 0.5f, 1.0f };
-	constexpr ImVec4 bad_text{ 1.0f, 0.45f, 0.45f, 1.0f };
+	constexpr ImU32 ok_color = IM_COL32(70, 75, 90, 255);
+	constexpr ImU32 wrong_color = IM_COL32(255, 80, 70, 255);
+	constexpr ImU32 erased_color = IM_COL32(250, 200, 60, 255);
+	constexpr ImU32 good_frame_color = IM_COL32(80, 200, 110, 255);
 
 	std::string describe(const coding::CodeSpec& code) {
 		if (!code.enabled) {
@@ -126,6 +124,10 @@ CodingWindow::Inputs CodingWindow::inputs(const Workspace& ws) const {
 	};
 }
 
+// The whole chain, on a worker thread. Every bit travels as a "soft bit": a number whose sign is the bit
+// (+ = 0, - = 1) and whose size is how sure the receiver is. Damage acts on those numbers, and the
+// decoder uses the sureness to decide which bits to doubt first.
+//   message -> encode + interleave (transmit) -> soft bits -> damage -> deinterleave + decode (receive)
 CodingWindow::Outcome CodingWindow::run(Inputs in) {
 	Outcome      out;
 	coding::Bits message = in.source == MessageSource::Text
@@ -139,6 +141,8 @@ CodingWindow::Outcome CodingWindow::run(Inputs in) {
 		return out;
 	}
 
+	// The soft bits "on the air": straight from the sent bits, or demodulated from the viewer's signal
+	// (which the user may have damaged with other windows on the way).
 	std::vector<float> soft;
 	if (in.channel == Channel::Bits) {
 		soft = coding::perfect_soft(tx->sent);
@@ -162,7 +166,8 @@ CodingWindow::Outcome CodingWindow::run(Inputs in) {
 		out.rx = std::move(*rx);
 	}
 
-	// The same damage on the bare message, to show what the code bought.
+	// The same damage on the bare message, to show what the code bought. Only for "damage the bits":
+	// a received signal carries the coded bits, so there is no uncoded version of it to compare with.
 	if (in.code.enabled && in.channel == Channel::Bits) {
 		if (auto bare = coding::transmit(message, { .enabled = false }, { .kind = coding::Interleaver::None })) {
 			if (auto plain = coding::receive(*bare, coding::apply(coding::perfect_soft(bare->sent), in.damage))) {
@@ -178,12 +183,13 @@ CodingWindow::Outcome CodingWindow::run(Inputs in) {
 // ---- window -----------------------------------------------------------------------------------------------------
 
 void CodingWindow::draw(Workspace& ws) {
+	// Collect finished work even while the window is closed, so a result isn't lost when it is reopened.
 	if (auto result = job_.take()) {
 		outcome_ = std::move(*result);
 	}
 	if (auto points = curve_job_.take()) {
 		curves_.push_back({ curve_label_, std::move(*points) });
-		if (curves_.size() > 6) {
+		if (curves_.size() > 6) { // keep the plot readable: the oldest curve goes
 			curves_.erase(curves_.begin());
 		}
 	}
@@ -198,6 +204,7 @@ void CodingWindow::draw(Workspace& ws) {
 	}
 
 	// Recompute when anything changed (in the background: big messages and list decoders take a moment).
+	// Inputs holds every setting the result depends on, so comparing it is the whole change check.
 	if (const Inputs wanted = inputs(ws); !requested_ || !(*requested_ == wanted) || (!outcome_ && !job_.busy())) {
 		requested_ = wanted;
 		job_.start([wanted](std::stop_token) -> std::optional<Outcome> { return run(wanted); });
@@ -303,6 +310,7 @@ void CodingWindow::draw_code() {
 	ImGui::SetNextItemWidth(ui::em(5.0f));
 	ui::enum_combo("CRC", code_.crc, coding::all_crcs);
 	ui::help(tips::crc);
+	// CA-SCL picks among its candidate codewords by their CRC: without one it has nothing to go by.
 	if (code_.decoder == coding::Decoder::CA_SCL && code_.crc == coding::Crc::None) {
 		code_.crc = coding::Crc::Crc8;
 	}
@@ -516,7 +524,7 @@ void CodingWindow::draw_summary(const Outcome& out) {
 	);
 	const bool clean = rx.decoded_errors == 0;
 	ImGui::TextColored(
-		clean ? good_text : bad_text,
+		clean ? ui::good : ui::bad,
 		"%s: %zu of %zu message bits wrong (%.2f %%), %zu of %zu codeword(s) failed.",
 		tx.code.enabled ? "After decoding" : "Received",
 		rx.decoded_errors,
@@ -660,7 +668,7 @@ void CodingWindow::draw_text(const Outcome& out) {
 			for (std::size_t i = 0; i < std::min(bits.size(), reference->size()); ++i) {
 				wrong += bits[i] != (*reference)[i];
 			}
-			ImGui::PushStyleColor(ImGuiCol_Text, wrong ? bad_text : good_text);
+			ImGui::PushStyleColor(ImGuiCol_Text, wrong ? ui::bad : ui::good);
 		}
 		ImGui::TextWrapped("%s", body.c_str());
 		if (reference) {
@@ -729,7 +737,9 @@ void CodingWindow::draw_curve() {
 	ImPlot::SetupAxisScale(ImAxis_Y1, ImPlotScale_Log10);
 	ImPlot::SetupAxesLimits(curve_from_, curve_to_, 1e-6, 1.0, ImPlotCond_Once);
 
-	std::vector<double> ux, uy; // without a code, in theory
+	// Without a code, in theory: BPSK in Gaussian noise gets a bit wrong with probability Q(sqrt(2 Eb/N0)),
+	// which is 0.5 * erfc(sqrt(Eb/N0)).
+	std::vector<double> ux, uy;
 	for (double db = std::min(curve_from_, 0.0f); db <= std::max(curve_to_, 10.0f); db += 0.1) {
 		ux.push_back(db);
 		uy.push_back(0.5 * std::erfc(std::sqrt(std::pow(10.0, db / 10.0))));

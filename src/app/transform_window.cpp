@@ -62,6 +62,9 @@ const char* TransformWindow::explanation(Op op) {
 	return "";
 }
 
+// The flow: pick an operation and its settings -> a preview is computed in the background once the
+// settings rest for a moment -> Before / after and A/B listening show it -> Apply keeps the preview as a
+// new signal (no second computation). The result remembers its recipe: the input plus this step.
 void TransformWindow::draw(Workspace& ws) {
 	if (!open) {
 		return;
@@ -208,6 +211,8 @@ void TransformWindow::update_preview(Workspace& ws) {
 		step.other_name = other_->name();
 	}
 
+	// Debounce: dragging a slider changes the step every frame; wait until it rests for preview_delay
+	// before starting a computation, so a long filter isn't restarted 60 times a second.
 	const double now = ImGui::GetTime();
 	if (!(step == wanted_step_) || ws.current != wanted_input_) {
 		wanted_step_ = step;
@@ -243,7 +248,8 @@ void TransformWindow::update_preview(Workspace& ws) {
 		keep_result(ws, *preview_);
 	}
 
-	// A/B listening: swap what the viewer plays.
+	// A/B listening: swap what the viewer plays. Other windows use ws.audition too (Spectrum, Spectrogram),
+	// so only touch it when it's ours (recognised by its label).
 	const bool ours = ws.audition && ws.audition->label == result_label;
 	if (hear_result_ && current && preview_->result) {
 		if (!ours || ws.audition->track != preview_->result) {

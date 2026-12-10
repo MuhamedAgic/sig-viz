@@ -1,10 +1,14 @@
 #include "app.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <string_view>
+#include <utility>
 
 #include <imgui_internal.h> // DockBuilder API, viewport side bars
 #include <implot.h>
@@ -15,7 +19,81 @@
 #include "ui.hpp"
 #include "core/units.hpp"
 
+namespace {
+
+	// Which windows are open, as imgui.ini remembers it between runs, in a section of its own:
+	//   [SigViz][Windows]
+	//   Open=Spectrum
+	// (ImGui saves where windows are docked, but not whether they are open: that is our flag.)
+	// It lives outside App because ImGui writes the file one last time while shutting down, after
+	// App is gone.
+	struct OpenWindows {
+		bool                     loaded = false; // imgui.ini had the section (false on the first run)
+		std::vector<std::string> titles;
+	};
+	OpenWindows open_windows;
+
+	void register_settings_handler() {
+		if (ImGui::FindSettingsHandler("SigViz") != nullptr) {
+			return;
+		}
+		ImGuiSettingsHandler handler;
+		handler.TypeName = "SigViz";
+		handler.TypeHash = ImHashStr("SigViz");
+		handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char* name) -> void* {
+			if (std::strcmp(name, "Windows") != 0) {
+				return nullptr; // a section we don't know: skip its lines
+			}
+			open_windows.loaded = true;
+			open_windows.titles.clear();
+			return &open_windows;
+		};
+		handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
+			if (const std::string_view text = line; text.starts_with("Open=")) {
+				open_windows.titles.emplace_back(text.substr(5));
+			}
+		};
+		handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler*, ImGuiTextBuffer* out) {
+			out->append("[SigViz][Windows]\n");
+			for (const std::string& title : open_windows.titles) {
+				out->appendf("Open=%s\n", title.c_str());
+			}
+			out->append("\n");
+		};
+		ImGui::AddSettingsHandler(&handler); // copies it
+	}
+
+} // namespace
+
+App::App() {
+	register_settings_handler(); // before the first frame: that is when ImGui reads imgui.ini
+}
+
+// Every window. The order is the order in the Windows menu and of the tabs in the default layout.
+std::vector<App::WindowInfo> App::windows() {
+	using enum Group;
+	using enum Dock;
+	return {
+		{ SignalViewer::title, &viewer_.open, "look at and listen to the signal; load and save", Look, Centre, true },
+		{ SpectrumWindow::title, &spectrum_.open, "frequencies and levels", Look, Right, true },
+		{ SpectrogramWindow::title, &spectrogram_.open, "frequencies over time", Look, RightBottom, true },
+		{ CompareWindow::title, &compare_.open, "two signals side by side, A - B", Look, Centre, false },
+		{ AudioWindow::title, &audio_.open, "tuner, loudness, levels", Look, Right, false },
+		{ GeneratorWindow::title, &generator_.open, "make a test signal", Change, Left, false },
+		{ TransformWindow::title, &transform_.open, "filter, shift, resample, demodulate, ...", Change, Left, false },
+		{ LiveWindow::title, &live_.open, "microphone, radio", Change, Left, false },
+		{ DigitalWindow::title, &digital_.open, "decode bits", Decode, Centre, false },
+		{ BurstsWindow::title, &bursts_.open, "find transmissions", Decode, Left, false },
+		{ CodingWindow::title, &coding_.open, "polar codes, interleaving", Decode, Centre, false },
+		{ GuideWindow::title, &guide_.open, "lessons and puzzles: what is all this?", Learn, Left, true },
+	};
+}
+
 void App::draw() {
+	if (restore_windows_) {
+		restore_open_windows(); // imgui.ini has been read by now (in the first NewFrame)
+		restore_windows_ = false;
+	}
 	take_dropped_files();
 	if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_P, false)) {
 		palette_.open();
@@ -55,8 +133,13 @@ void App::draw() {
 		ImGui::SetWindowFocus(SignalViewer::title);
 	}
 
+	if (ws_.show_window) {
+		show(ws_.show_window);
+	}
+
 	palette_.draw(commands());
 	draw_session_dialog();
+	remember_open_windows();
 
 	if (show_imgui_demo_) {
 		ImGui::ShowDemoWindow(&show_imgui_demo_);
@@ -68,9 +151,37 @@ void App::draw() {
 	ws_.end_frame();
 }
 
-void App::show(bool& window_open, const char* title) {
-	window_open = true;
+void App::show(const char* title) {
+	for (const WindowInfo& window : windows()) {
+		if (std::strcmp(window.title, title) == 0) {
+			*window.open = true;
+		}
+	}
+	// A window that was closed only appears in the next frame; ImGui focuses windows as they appear.
 	ImGui::SetWindowFocus(title);
+}
+
+// ---- which windows are open ---------------------------------------------------------------------------
+
+void App::restore_open_windows() {
+	for (const WindowInfo& window : windows()) {
+		*window.open = open_windows.loaded ? std::ranges::contains(open_windows.titles, std::string_view(window.title))
+		                                   : window.at_start;
+	}
+}
+
+// Keeps the list that goes into imgui.ini up to date, and asks ImGui to save when it changed.
+void App::remember_open_windows() {
+	std::vector<std::string> titles;
+	for (const WindowInfo& window : windows()) {
+		if (*window.open) {
+			titles.emplace_back(window.title);
+		}
+	}
+	if (titles != open_windows.titles) {
+		open_windows.titles = std::move(titles);
+		ImGui::MarkIniSettingsDirty();
+	}
 }
 
 // ---- files ---------------------------------------------------------------------------------------------
@@ -92,7 +203,25 @@ void App::take_dropped_files() {
 		}
 	}
 	UnloadDroppedFiles(files);
-	show(viewer_.open, SignalViewer::title);
+	show(SignalViewer::title);
+}
+
+// The file dialog lives in the viewer (it also asks for the details raw files need), so show it too.
+void App::load_signal() {
+	show(SignalViewer::title);
+	viewer_.open_load_dialog();
+}
+
+void App::open_session_dialog(bool save) {
+	if (save) {
+		session_action_ = SessionAction::Save;
+		session_browser_
+			.open(FileBrowser::Mode::Save, { ".sigviz" }, "All signals, the playhead and the marks.", "session.sigviz");
+	}
+	else {
+		session_action_ = SessionAction::Load;
+		session_browser_.open(FileBrowser::Mode::Open, { ".sigviz" });
+	}
 }
 
 void App::draw_session_dialog() {
@@ -123,39 +252,24 @@ std::vector<Command> App::commands() {
 		list.push_back({ std::move(name), std::move(run) });
 	};
 
-	add("Load a signal...", [this] { viewer_.open_load_dialog(); });
-	add("Save session...", [this] {
-		session_action_ = SessionAction::Save;
-		session_browser_
-			.open(FileBrowser::Mode::Save, { ".sigviz" }, "All signals, the playhead and the marks.", "session.sigviz");
-	});
-	add("Load session...", [this] {
-		session_action_ = SessionAction::Load;
-		session_browser_.open(FileBrowser::Mode::Open, { ".sigviz" });
-	});
+	add("Load a signal...", [this] { load_signal(); });
+	add("Save session...", [this] { open_session_dialog(true); });
+	add("Load session...", [this] { open_session_dialog(false); });
 	add("Play / pause", [this] { ws_.playback.toggle(ws_.signal().duration()); });
 	add("Clear selection and cursors", [this] {
 		ws_.selection.reset();
 		ws_.cursors = {};
 	});
-	add("Reset layout", [this] { reset_layout_ = true; });
+	add("Reset layout", [this] { reset_layout(); });
 
-	add("Show: Signal Viewer", [this] { show(viewer_.open, SignalViewer::title); });
-	add("Show: Spectrum", [this] { show(spectrum_.open, SpectrumWindow::title); });
-	add("Show: Spectrogram", [this] { show(spectrogram_.open, SpectrogramWindow::title); });
-	add("Show: Compare", [this] { show(compare_.open, CompareWindow::title); });
-	add("Show: Generator", [this] { show(generator_.open, GeneratorWindow::title); });
-	add("Show: Digital (decode bits)", [this] { show(digital_.open, DigitalWindow::title); });
-	add("Show: Bursts (find transmissions)", [this] { show(bursts_.open, BurstsWindow::title); });
-	add("Show: Audio (tuner, loudness, levels)", [this] { show(audio_.open, AudioWindow::title); });
-	add("Show: Live (microphone, radio)", [this] { show(live_.open, LiveWindow::title); });
-	add("Show: Error correction (polar codes, interleaving)", [this] { show(coding_.open, CodingWindow::title); });
-	add("Show: Guide", [this] { show(guide_.open, GuideWindow::title); });
+	for (const WindowInfo& window : windows()) {
+		add(std::format("Show: {} ({})", window.title, window.what), [this, title = window.title] { show(title); });
+	}
 
 	for (const auto op : sig::recipe::all_ops) {
 		add(std::format("Transform: {}", sig::recipe::name(op)), [this, op] {
 			transform_.pick(op);
-			ImGui::SetWindowFocus(TransformWindow::title);
+			show(TransformWindow::title);
 		});
 	}
 	const auto topics = GuideWindow::topics();
@@ -179,22 +293,15 @@ void App::draw_menu_bar() {
 
 	if (ImGui::BeginMenu("File")) {
 		if (ImGui::MenuItem("Load a signal...")) {
-			viewer_.open_load_dialog();
+			load_signal();
 		}
 		ImGui::TextDisabled("  (or drop files on the window)");
 		ImGui::Separator();
 		if (ImGui::MenuItem("Save session...")) {
-			session_action_ = SessionAction::Save;
-			session_browser_.open(
-				FileBrowser::Mode::Save,
-				{ ".sigviz" },
-				"All signals, the playhead and the marks.",
-				"session.sigviz"
-			);
+			open_session_dialog(true);
 		}
 		if (ImGui::MenuItem("Load session...")) {
-			session_action_ = SessionAction::Load;
-			session_browser_.open(FileBrowser::Mode::Open, { ".sigviz" });
+			open_session_dialog(false);
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("Find a command...", "Ctrl+P")) {
@@ -203,32 +310,11 @@ void App::draw_menu_bar() {
 		ImGui::EndMenu();
 	}
 
-	if (ImGui::BeginMenu("Windows")) {
-		ImGui::MenuItem(SignalViewer::title, nullptr, &viewer_.open);
-		ImGui::MenuItem(SpectrumWindow::title, nullptr, &spectrum_.open);
-		ImGui::MenuItem(SpectrogramWindow::title, nullptr, &spectrogram_.open);
-		ImGui::MenuItem(CompareWindow::title, nullptr, &compare_.open);
-		ImGui::MenuItem(TransformWindow::title, nullptr, &transform_.open);
-		ImGui::MenuItem(GeneratorWindow::title, nullptr, &generator_.open);
-		ImGui::MenuItem(DigitalWindow::title, nullptr, &digital_.open);
-		ImGui::MenuItem(BurstsWindow::title, nullptr, &bursts_.open);
-		ImGui::MenuItem(AudioWindow::title, nullptr, &audio_.open);
-		ImGui::MenuItem(LiveWindow::title, nullptr, &live_.open);
-		ImGui::MenuItem(CodingWindow::title, nullptr, &coding_.open);
-		ImGui::MenuItem(GuideWindow::title, nullptr, &guide_.open);
-		ImGui::Separator();
-		if (ImGui::MenuItem("Reset layout")) {
-			viewer_.open = spectrum_.open = spectrogram_.open = compare_.open = true;
-			transform_.open = generator_.open = digital_.open = guide_.open = true;
-			bursts_.open = audio_.open = live_.open = coding_.open = true;
-			reset_layout_ = true;
-		}
-		ImGui::EndMenu();
-	}
+	draw_windows_menu();
 
 	if (ImGui::BeginMenu("Help")) {
 		if (ImGui::MenuItem("Guide: what is all this?")) {
-			show(guide_.open, GuideWindow::title);
+			show(GuideWindow::title);
 		}
 		if (ImGui::MenuItem("Find a command...", "Ctrl+P")) {
 			palette_.open();
@@ -254,6 +340,35 @@ void App::draw_menu_bar() {
 	}
 
 	ImGui::EndMainMenuBar();
+}
+
+// The windows by what they are for, each with a tooltip saying what it does.
+void App::draw_windows_menu() {
+	if (!ImGui::BeginMenu("Windows")) {
+		return;
+	}
+	constexpr std::array<std::pair<Group, const char*>, 4> sections{ {
+		{ Group::Look, "Look and listen" },
+		{ Group::Change, "Make and change signals" },
+		{ Group::Decode, "Decode" },
+		{ Group::Learn, "Learn" },
+	} };
+	const auto                                             all = windows();
+	for (const auto& [group, heading] : sections) {
+		ImGui::SeparatorText(heading);
+		for (const WindowInfo& window : all) {
+			if (window.group == group) {
+				ImGui::MenuItem(window.title, nullptr, window.open);
+				ui::explain(window.what);
+			}
+		}
+	}
+	ImGui::Separator();
+	if (ImGui::MenuItem("Reset layout")) {
+		reset_layout();
+	}
+	ui::explain("Puts every window back in its place and opens the ones shown on the first start.");
+	ImGui::EndMenu();
 }
 
 // One line along the bottom: what the mouse points at, the current signal, and the latest message.
@@ -316,9 +431,18 @@ void App::draw_status_bar() {
 	ImGui::End();
 }
 
-// Guide, Generator, Transform, Live and Bursts on the left; the viewer (with Compare, Digital and Error
-// correction as tabs)
-// in the middle; Spectrum (and Audio) above Spectrogram on the right.
+// Puts every window back in its default place (see build_default_layout), and opens the ones the app
+// starts with. Windows that are open stay open: they just move to their place.
+void App::reset_layout() {
+	for (const WindowInfo& window : windows()) {
+		*window.open = *window.open || window.at_start;
+	}
+	reset_layout_ = true;
+}
+
+// Making and changing signals (and the Guide) on the left, the viewer in the middle with the other
+// big windows as tabs behind it, Spectrum above Spectrogram on the right. Closed windows get a place
+// too: that is where they appear when opened.
 void App::build_default_layout(ImGuiID dockspace) {
 	ImGui::DockBuilderRemoveNode(dockspace);
 	ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
@@ -329,17 +453,13 @@ void App::build_default_layout(ImGuiID dockspace) {
 	ImGuiID       right = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.38f, nullptr, &centre);
 	const ImGuiID right_bottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.5f, nullptr, &right);
 
-	ImGui::DockBuilderDockWindow(TransformWindow::title, left);
-	ImGui::DockBuilderDockWindow(GeneratorWindow::title, left);
-	ImGui::DockBuilderDockWindow(LiveWindow::title, left);
-	ImGui::DockBuilderDockWindow(BurstsWindow::title, left);
-	ImGui::DockBuilderDockWindow(GuideWindow::title, left);
-	ImGui::DockBuilderDockWindow(CompareWindow::title, centre);
-	ImGui::DockBuilderDockWindow(DigitalWindow::title, centre);
-	ImGui::DockBuilderDockWindow(CodingWindow::title, centre);
-	ImGui::DockBuilderDockWindow(SignalViewer::title, centre);
-	ImGui::DockBuilderDockWindow(SpectrumWindow::title, right);
-	ImGui::DockBuilderDockWindow(AudioWindow::title, right);
-	ImGui::DockBuilderDockWindow(SpectrogramWindow::title, right_bottom);
+	for (const WindowInfo& window : windows()) {
+		switch (window.dock) {
+		case Dock::Left:        ImGui::DockBuilderDockWindow(window.title, left); break;
+		case Dock::Centre:      ImGui::DockBuilderDockWindow(window.title, centre); break;
+		case Dock::Right:       ImGui::DockBuilderDockWindow(window.title, right); break;
+		case Dock::RightBottom: ImGui::DockBuilderDockWindow(window.title, right_bottom); break;
+		}
+	}
 	ImGui::DockBuilderFinish(dockspace);
 }

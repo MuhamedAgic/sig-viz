@@ -12,6 +12,8 @@
 #include "core/transforms.hpp"
 #include "core/units.hpp"
 
+// A and B are picked here and stay put when the viewer switches signals ("Viewer's" copies the viewer's
+// one in). Shifting B never changes B: it only moves where B is drawn and how A - B lines up (`lag()`).
 void CompareWindow::draw(Workspace& ws) {
 	if (!open) {
 		return;
@@ -32,7 +34,7 @@ void CompareWindow::draw(Workspace& ws) {
 	}
 
 	draw_controls(ws);
-	if (same_rate()) {
+	if (same_rate()) { // samples only line up one-to-one at the same rate
 		update_difference();
 	}
 	draw_panels(ws);
@@ -152,6 +154,7 @@ void CompareWindow::draw_controls(Workspace& ws) {
 	}
 }
 
+// A - B is a whole new signal, so it is only recomputed when A, B or the shift changed (not every frame).
 void CompareWindow::update_difference() {
 	const std::ptrdiff_t current_lag = lag();
 	if (difference_ && a_ == difference_a_ && b_ == difference_b_ && current_lag == difference_lag_) {
@@ -208,6 +211,7 @@ void CompareWindow::draw_panels(Workspace& ws) {
 		panels.push_back({ "##difference", Shows::Difference });
 	}
 
+	// Following the playhead, dragging here scrubs the viewer too; otherwise it scrolls only this window.
 	double&      position = follow_ ? ws.playback.position : position_;
 	const double duration = std::max(a_->signal().duration(), b_->signal().duration());
 	const float  spacing = ImGui::GetStyle().ItemSpacing.y;

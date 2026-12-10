@@ -13,6 +13,9 @@
 
 namespace gen = sig::generator;
 
+// All settings live in one gen::Settings; the controls below only show the ones the chosen source
+// uses. Nothing is computed until "Generate": then sig::generator::synthesize() builds the signal and
+// it is added to the library and shown in the viewer, like a loaded file.
 void GeneratorWindow::draw(Workspace& ws) {
 	if (!open) {
 		return;
@@ -37,6 +40,8 @@ void GeneratorWindow::draw(Workspace& ws) {
 	ImGui::InputFloat("Duration (s)", &s.seconds, 0.0f, 0.0f, "%.3f");
 	ImGui::SliderFloat("Amplitude", &s.amplitude, 0.0f, 1.0f, "%.2f");
 
+	// Frequencies stop at Nyquist (half the sample rate): anything higher would alias. Real signals
+	// can't tell + from - frequencies, so only I/Q gets negative ones.
 	const float nyquist = s.sample_rate / 2.0f;
 	switch (s.source) {
 	case gen::Source::Tone:
@@ -87,6 +92,7 @@ void GeneratorWindow::draw(Workspace& ws) {
 	}
 	}
 
+	// Noise on top of any source, at a chosen SNR; the seed makes the same noise again (repeatable demos).
 	ImGui::SeparatorText("Noise on top");
 	ImGui::Checkbox("Add noise", &s.add_noise);
 	if (s.add_noise) {

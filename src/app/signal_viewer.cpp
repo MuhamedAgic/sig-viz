@@ -69,15 +69,12 @@ void SignalViewer::draw(Workspace& ws) {
 	ws.playback.advance(ImGui::GetIO().DeltaTime, signal.duration(), ws.loop_range());
 
 	if (!status_.text.empty()) {
-		const ImVec4 color = status_.is_error ? ImVec4{ 1.0f, 0.45f, 0.45f, 1.0f } : ImVec4{ 0.5f, 0.9f, 0.5f, 1.0f };
-		ImGui::PushStyleColor(ImGuiCol_Text, color);
-		ImGui::TextWrapped("%s", status_.text.c_str());
-		ImGui::PopStyleColor();
+		ui::colored_text(status_.is_error ? ui::bad : ui::good, status_.text.c_str());
 	}
 
 	// Playing something else than the signal itself (one band of it, a transform's result)?
 	if (ws.audition) {
-		ImGui::TextColored({ 0.4f, 1.0f, 0.6f, 1.0f }, "Hearing: %s", ws.audition->label.c_str());
+		ImGui::TextColored(ui::good, "Hearing: %s", ws.audition->label.c_str());
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Hear the original")) {
 			ws.audition.reset();

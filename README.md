@@ -38,6 +38,10 @@ digital data from it, and see how error correction (polar codes) and interleavin
 | **Error correction** | A message (text or random bits) is encoded with a polar code (N, K, CRC; SC, SCL or CA-SCL decoder), interleaved (none, block, random), damaged, deinterleaved and decoded. Damage steps: flip soft or hard bits, erase them or add noise to the soft bits, on every bit, random bits, one bit every n or a burst. Shows the errors before and after decoding (and without a code, to compare), an error map that makes the interleaver's effect visible, the soft bits, the decoded message, and bit-error-rate curves over Eb/N0. *Make a signal from the sent bits* turns them into a real signal (BPSK, QPSK, OOK or FSK on a carrier) that you can hear, damage with Transform and decode again. |
 | **Guide**       | New to signals? 14 short topics, each explained with an everyday comparison, with *Show me* buttons. Plus 5 puzzles: signals with something hidden in them (Morse code in static, a hum, a delay, a digital message, a tricky note). |
 
+The first start opens only the Signal Viewer, Spectrum, Spectrogram and Guide. The rest are in the
+**Windows** menu, grouped by task (look and listen, make and change, decode, learn); the app remembers
+which ones you keep open. A lesson's *Show me* opens the window it talks about.
+
 Hover any **(?)**, or a measurement's name, for a quick explanation. **Ctrl+P** finds any command by
 typing a few letters. Files can be dropped on the window. **File > Save session** keeps all signals,
 the playhead and the marks; the status bar shows what the mouse points at in any window. Plots have a
@@ -73,7 +77,8 @@ src/app/    ImGui / ImPlot / raylib
     tips.hpp           the short (?) explanations, all in one place
     *_window.*         one class per window (guide_window.cpp holds the lessons and puzzles)
 
-tests/core_tests.cpp   numeric checks of everything in src/core
+tests/      unit tests (Catch2), one file per area: basics, spectrum, transform, digital, audio,
+            coding, io (every file format), app (workspace, library, sessions: no window needed)
 ```
 
 The core headers start each concept with a plain-language comparison before the details: the FFT as a
@@ -86,12 +91,14 @@ CMake 3.25+, git, and a C++23 compiler (tested with MSVC 2022 and GCC 16). Most 
 `thirdparty/`: raylib (window, audio, microphone), Dear ImGui (docking branch), rlImGui, ImPlot and
 pocketfft. [AFF3CT](https://github.com/aff3ct/aff3ct) (error correction) is too big to keep in the
 repository: CMake downloads it on the first configure (so that needs an internet connection), and its
-first build takes several minutes.
+first build takes several minutes. The tests use [Catch2](https://github.com/catchorg/Catch2), which is
+downloaded the same way.
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-ctest --test-dir build      # the core tests
+ctest --test-dir build -j   # the unit tests
+build/sig-viz-tests "[io]"  # or run one area by its tag (--list-tags shows them)
 ```
 
 For live radio: install the RTL-SDR drivers, plug in the stick, run `rtl_tcp`, and press Start in the

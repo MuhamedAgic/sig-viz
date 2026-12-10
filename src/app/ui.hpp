@@ -9,9 +9,15 @@
 
 #include <imgui.h>
 
-#include "library.hpp"
+#include "workspace.hpp"
+#include "core/units.hpp"
 
 namespace ui {
+
+	// Text colours with a meaning, the same in every window.
+	inline constexpr ImVec4 good{ 0.5f, 0.9f, 0.5f, 1.0f };  // it worked, a result, "look here"
+	inline constexpr ImVec4 warn{ 1.0f, 0.75f, 0.3f, 1.0f }; // not wrong, but worth a second look
+	inline constexpr ImVec4 bad{ 1.0f, 0.45f, 0.45f, 1.0f }; // an error, clipping, broken bits
 
 	// Width in multiples of the font size, so layouts scale with the font.
 	[[nodiscard]] inline float em(float n) {
@@ -78,7 +84,7 @@ namespace ui {
 
 	inline void error_text(const std::string& text) {
 		if (!text.empty()) {
-			ImGui::TextColored({ 1.0f, 0.45f, 0.45f, 1.0f }, "%s", text.c_str());
+			ImGui::TextColored(bad, "%s", text.c_str());
 		}
 	}
 
@@ -110,6 +116,31 @@ namespace ui {
 		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 		ImGui::TextWrapped("%s", text);
 		ImGui::PopStyleColor();
+	}
+
+	// Wrapped text in one of the colours above.
+	inline void colored_text(const ImVec4& color, const char* text) {
+		ImGui::PushStyleColor(ImGuiCol_Text, color);
+		ImGui::TextWrapped("%s", text);
+		ImGui::PopStyleColor();
+	}
+
+	// One greyed-out line saying which part of the signal a window looks at. Windows that analyse
+	// ws.focus() silently switch between the selection and a stretch around the playhead; this makes
+	// the switch visible.
+	inline void analysed_range(const Workspace& ws, const TimeRange& range) {
+		if (ws.selection) {
+			ImGui::TextDisabled(
+				"Analysing the selection: %s to %s",
+				sig::format_seconds(range.begin).c_str(),
+				sig::format_seconds(range.end).c_str()
+			);
+			explain("Esc in the viewer clears the selection: then the part around the playhead is analysed.");
+		}
+		else {
+			ImGui::TextDisabled("Analysing %s around the playhead", sig::format_seconds(range.length()).c_str());
+			explain("Shift + drag in the viewer to analyse a part of your choice instead.");
+		}
 	}
 
 } // namespace ui

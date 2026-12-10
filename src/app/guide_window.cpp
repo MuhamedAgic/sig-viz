@@ -15,6 +15,13 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
+#include "compare_window.hpp"
+#include "coding_window.hpp"
+#include "digital_window.hpp"
+#include "signal_viewer.hpp"
+#include "spectrogram_window.hpp"
+#include "spectrum_window.hpp"
+#include "transform_window.hpp"
 #include "ui.hpp"
 #include "core/generator.hpp"
 #include "core/transforms.hpp"
@@ -85,6 +92,7 @@ namespace {
 		const char* text;
 		void (*demo)(Workspace&) = nullptr; // what "Show me" does (none: no button)
 		const char* look = "";              // where to look afterwards
+		const char* window = nullptr;       // the window `look` talks about: the button opens it
 	};
 
 	const std::array lessons{
@@ -95,6 +103,7 @@ namespace {
 			"Each measurement is a sample; the sample rate is how many there are per second (44100 for CD audio).",
 			[](Workspace& ws) { select_example(ws, "Sine 440 Hz"); },
 			"Signal Viewer: scroll the mouse wheel over the scope to zoom in until you see the separate points.",
+			SignalViewer::title,
 		},
 		Lesson{
 			"Sample rate and aliasing",
@@ -104,6 +113,7 @@ namespace {
 			"That is why Resample removes the high frequencies first when it lowers the rate.",
 			aliasing_demo,
 			"Spectrum: the 7 kHz tone shows up at 1 kHz (8 - 7). Play it: you hear 1 kHz.",
+			SpectrumWindow::title,
 		},
 		Lesson{
 			"Frequency and the spectrum (FFT)",
@@ -114,6 +124,7 @@ namespace {
 			"so it reacts slower to changes.",
 			[](Workspace& ws) { select_example(ws, "Plucked A major chord"); },
 			"Spectrum: three peaks, at 440, 554 and 659 Hz (the notes A, C# and E). Try a smaller FFT size: they blur together.",
+			SpectrumWindow::title,
 		},
 		Lesson{
 			"Decibels (dB)",
@@ -130,6 +141,7 @@ namespace {
 			[](Workspace& ws) { select_example(ws, "Sine 440 Hz"); },
 			"Spectrum: switch the window between Rectangular and Blackman. Rectangular: a wide skirt around the peak "
 			"(leakage). Blackman: a clean, narrow peak.",
+			SpectrumWindow::title,
 		},
 		Lesson{
 			"Harmonics and THD",
@@ -139,6 +151,7 @@ namespace {
 			"An amplifier that adds harmonics changes the sound.",
 			[](Workspace& ws) { select_example(ws, "Square 220 Hz"); },
 			"Spectrum: peaks at 220, 660, 1100, 1540 Hz..., each a bit lower. The THD is high.",
+			SpectrumWindow::title,
 		},
 		Lesson{
 			"Noise and SNR",
@@ -149,6 +162,7 @@ namespace {
 			"grass (it spreads over more bars) but not the tone, so tones can be found even deep in noise.",
 			[](Workspace& ws) { select_example(ws, "Noisy sine"); },
 			"Spectrum: one peak at 440 Hz above the grass; see the SNR below the plot. Try a bigger FFT size.",
+			SpectrumWindow::title,
 		},
 		Lesson{
 			"Filters",
@@ -158,6 +172,7 @@ namespace {
 			"neighbours: more taps give a sharper edge between kept and removed.",
 			[](Workspace& ws) { select_example(ws, "Noisy sine"); },
 			"Transform: Filter, Low-pass to 1000 Hz, Apply. The tone (440 Hz) stays, the hiss above 1 kHz is gone: listen, and look at the Spectrum.",
+			TransformWindow::title,
 		},
 		Lesson{
 			"I/Q: complex signals",
@@ -168,6 +183,7 @@ namespace {
 			"is always mirrored around 0 Hz. Radios use I/Q to look at a band of frequencies around their tuning.",
 			[](Workspace& ws) { select_example(ws, "IQ tone +1 kHz"); },
 			"Spectrum: a single peak at +1 kHz, nothing at -1 kHz. Viewer: Q (orange) is I (blue) a quarter turn later.",
+			SpectrumWindow::title,
 		},
 		Lesson{
 			"Modulation: AM and FM",
@@ -176,6 +192,7 @@ namespace {
 			"Demodulating gets the message back out.",
 			[](Workspace& ws) { select_example(ws, "AM radio"); },
 			"Viewer: the 4 kHz carrier's outline (envelope) traces the 100 Hz message. Then Transform: AM demodulate.",
+			SignalViewer::title,
 		},
 		Lesson{
 			"The spectrogram",
@@ -184,6 +201,7 @@ namespace {
 			"a click a vertical line.",
 			[](Workspace& ws) { select_example(ws, "Chirp 100 Hz -> 4 kHz"); },
 			"Spectrogram: a straight line climbing from 100 Hz to 4 kHz over 5 seconds.",
+			SpectrogramWindow::title,
 		},
 		Lesson{
 			"Comparing and correlation",
@@ -193,6 +211,7 @@ namespace {
 			"time of a radio signal.",
 			delay_demo,
 			"Compare: pick A = White noise and B = this copy, then press Auto-align: it finds the 0.1 s shift.",
+			CompareWindow::title,
 		},
 		Lesson{
 			"Digital: symbols, constellation, eye",
@@ -203,6 +222,7 @@ namespace {
 			"all symbols like a long-exposure photo; the open 'eye' in the middle is where the receiver decides.",
 			qpsk_demo,
 			"Digital window: set Scheme to QPSK. Constellation: four fuzzy clusters. Bits: the decoded data.",
+			DigitalWindow::title,
 		},
 		Lesson{
 			"Error correction and interleaving",
@@ -213,9 +233,12 @@ namespace {
 			"ones first. Errors that come in a burst (a click, a fade) are the hardest: too many in one codeword. An "
 			"interleaver shuffles the bits before sending and back after receiving, so a burst becomes a few scattered "
 			"errors spread over many codewords, which each can repair.\n\n"
-			"Open the Error correction window (Windows menu). Its default damage is a burst of 32 wrong bits: switch the "
+			"Open the Error correction window (the button below). Its default damage is a burst of 32 wrong bits: switch the "
 			"interleaver between None and Block and watch the error map and the decoded message. 'Make a signal from the "
 			"sent bits' turns it into a real signal you can hear, add noise to (Transform) and decode again.",
+			nullptr,
+			"",
+			CodingWindow::title,
 		},
 	};
 
@@ -486,14 +509,10 @@ void GuideWindow::draw_puzzles(Workspace& ws) {
 			}
 			if (attempt.tries > 0) {
 				if (attempt.solved) {
-					ImGui::TextColored({ 0.4f, 1.0f, 0.5f, 1.0f }, "Correct! %s", puzzle.solution);
+					ImGui::TextColored(ui::good, "Correct! %s", puzzle.solution);
 				}
 				else {
-					ImGui::TextColored(
-						{ 1.0f, 0.6f, 0.4f, 1.0f },
-						"Not quite. Try again%s",
-						attempt.hint ? "." : ", or ask for a hint."
-					);
+					ImGui::TextColored(ui::warn, "Not quite. Try again%s", attempt.hint ? "." : ", or ask for a hint.");
 				}
 			}
 			if (!attempt.solved) {
@@ -501,9 +520,7 @@ void GuideWindow::draw_puzzles(Workspace& ws) {
 					attempt.hint = true;
 				}
 				if (attempt.hint) {
-					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{ 0.5f, 0.9f, 0.5f, 1.0f });
-					ImGui::TextWrapped("%s", puzzle.hint);
-					ImGui::PopStyleColor();
+					ui::colored_text(ui::good, puzzle.hint);
 				}
 				if (attempt.tries >= 3) {
 					ImGui::SameLine();
@@ -532,8 +549,9 @@ void GuideWindow::draw(Workspace& ws) {
 
 	ui::hint(
 		"New to signals? Each topic explains one idea with an everyday comparison. "
-		"\"Show me\" puts a fitting signal in the viewer and says where to look. "
-		"Hover any (?) in the other windows for a quick explanation."
+		"\"Show me\" puts a fitting signal in the viewer, opens the window to look at and says what to look for. "
+		"More tools (Transform, Generator, Digital, ...) are in the Windows menu. "
+		"Hover any (?) for a quick explanation."
 	);
 	ImGui::Spacing();
 
@@ -551,12 +569,16 @@ void GuideWindow::draw(Workspace& ws) {
 			if (lesson.demo) {
 				if (ImGui::Button("Show me")) {
 					lesson.demo(ws);
+					ws.show_window = lesson.window; // most windows start closed: open the one to look at
 					shown_lesson_ = i;
 				}
 				if (shown_lesson_ == i) {
-					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{ 0.5f, 0.9f, 0.5f, 1.0f });
-					ImGui::TextWrapped("%s", lesson.look);
-					ImGui::PopStyleColor();
+					ui::colored_text(ui::good, lesson.look);
+				}
+			}
+			else if (lesson.window) {
+				if (ImGui::Button(std::format("Open the {} window", lesson.window).c_str())) {
+					ws.show_window = lesson.window;
 				}
 			}
 			ImGui::Unindent();

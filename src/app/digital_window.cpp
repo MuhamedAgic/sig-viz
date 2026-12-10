@@ -45,13 +45,20 @@ void DigitalWindow::draw(Workspace& ws) {
 	draw_settings(ws);
 	draw_identification(ws);
 
-	const TimeRange                  range = ws.focus(symbols_ / timing_.symbol_rate);
+	// The part to decode: the selection, or `symbols_` symbols around the playhead.
+	const TimeRange range = ws.focus(symbols_ / timing_.symbol_rate);
+	ui::analysed_range(ws, range);
+
+	// Two ways to get the symbols. Plain: sample the signal at fixed instants (symbol rate + Timing),
+	// which needs a carrier at exactly 0 Hz. Follow: a receiver loop that tracks the carrier and the
+	// symbol clock as it goes. It is re-run every frame on just this range, which is cheap enough and
+	// keeps it in step with the playhead.
 	std::vector<std::complex<float>> symbols;
 	if (follow_) {
 		recovery_ = digital::recover(ws.signal(), scheme_, timing_.symbol_rate, range.begin, range.end);
 		symbols = recovery_.symbols;
 		ImGui::TextColored(
-			{ 0.5f, 0.9f, 0.5f, 1.0f },
+			ui::good,
 			"Receiver: carrier %s off 0 Hz, symbol clock drifted %.2f samples.",
 			sig::format_hz(recovery_.frequency_offset_hz).c_str(),
 			recovery_.timing_drift
@@ -103,7 +110,7 @@ void DigitalWindow::draw_settings(Workspace& ws) {
 	}
 	ImGui::EndDisabled();
 	ui::help(tips::timing);
-	if (!ws.selection) {
+	if (!ws.selection) { // with a selection, its length sets how many symbols there are
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(ui::em(6.0f));
 		ImGui::SliderInt("Symbols", &symbols_, 10, 2000, "%d", ImGuiSliderFlags_Logarithmic);
@@ -140,7 +147,7 @@ void DigitalWindow::draw_identification(Workspace& ws) {
 	ImGui::PushTextWrapPos(0.0f);
 	if (id.digital) {
 		ImGui::TextColored(
-			{ 0.5f, 0.9f, 0.5f, 1.0f },
+			ui::good,
 			"Looks like %s at %.0f baud, %s wide around %s.",
 			std::string(digital::name(id.scheme)).c_str(),
 			id.symbol_rate,

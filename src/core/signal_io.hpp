@@ -168,16 +168,18 @@ namespace sig::io {
 			}
 		}
 
+		// The same scale as decode(), so saving and loading again is exact to half a step. (Signed
+		// integers reach one step further down than up, so +1.0 is clipped to the largest value.)
 		inline void encode(std::span<const float> samples, Encoding encoding, std::vector<std::byte>& out) {
 			switch (encoding) {
 			case Encoding::F32: return encode_as<float>(samples, out, [](float v) { return v; });
 			case Encoding::S16:
 				return encode_as<std::int16_t>(samples, out, [](float v) {
-					return static_cast<std::int16_t>(std::lround(v * 32767.0f));
+					return static_cast<std::int16_t>(std::clamp(std::lround(v * 32768.0f), -32768L, 32767L));
 				});
 			case Encoding::S8:
 				return encode_as<std::int8_t>(samples, out, [](float v) {
-					return static_cast<std::int8_t>(std::lround(v * 127.0f));
+					return static_cast<std::int8_t>(std::clamp(std::lround(v * 128.0f), -128L, 127L));
 				});
 			case Encoding::U8:
 				return encode_as<std::uint8_t>(samples, out, [](float v) {
